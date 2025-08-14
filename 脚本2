@@ -1,0 +1,181 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Debris = game:GetService("Debris")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local playerGui = player:FindFirstChild("PlayerGui") or Instance.new("PlayerGui")
+playerGui.Parent = player
+
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local rootPart = character:WaitForChild("HumanoidRootPart")
+
+local GAME_PLACE_ID = game.PlaceId
+local N_COIN_GAME_PASS_ID = 1234567 -- 替换为实际的N币游戏通行证ID
+
+local TEST_MENU_ENABLED = true
+local DEFAULT_SPEED = 16
+local MIN_SPEED = 5
+local MAX_SPEED = 100
+local FLY_SPEED = 50
+local HIGH_JUMP_POWER = 100
+local N_COIN_DEBUG_AMOUNT = 99999
+
+local testMenuVisible = false
+local isFlying = false
+local isNoClip = false
+local isHighJump = false
+local currentSpeed = DEFAULT_SPEED
+
+local availableMaps = {
+    {name = "主游乐场", id = "nn_playground", displayName = "主游乐场"},
+    {name = "梦境迷宫", id = "nn_dreammaze", displayName = "梦境迷宫"},
+    {name = "大型迷宫", id = "nn_bigmaze", displayName = "大型迷宫"}
+}
+
+local currentMap = "nn_playground"
+
+local testGui = nil
+local mainMenuFrame = nil
+local centerButton = nil
+local menuButtons = {}
+local buttonLabels = {}
+local speedSlider = nil
+local speedValueLabel = nil
+local nCoinButton = nil
+local nCoinValueLabel = nil
+
+local MENU_RADIUS = 80 -- 菜单按钮距离中心的半径
+local BUTTON_COUNT = 6 -- 主要功能按钮数量
+local CENTER_BUTTON_SIZE = 60
+local MENU_BUTTON_SIZE = 50
+
+local function initialize()
+    if not TEST_MENU_ENABLED then return end
+    
+    player.CharacterAdded:Connect(function(newCharacter)
+        character = newCharacter
+        humanoid = character:WaitForChild("Humanoid")
+        rootPart = character:WaitForChild("HumanoidRootPart")
+        updateCharacterSettings()
+        print("角色已重新加载，内测功能已重置")
+    end)
+    
+    createCircularMenu()
+    
+    setupInputListeners()
+    
+    print("Nico's Nextbots 圆形内测菜单已初始化 - 手机版")
+    print("操作提示：点击右下角圆形按钮显示/隐藏内测菜单")
+    print("可用地图：" .. table.concat({availableMaps[1].displayName, availableMaps[2].displayName, availableMaps[3].displayName}, ", "))
+end
+
+local function createCircularMenu()
+    -- 检查是否已有GUI
+    local playerGui = player:FindFirstChild("PlayerGui")
+    if not playerGui then
+        playerGui = Instance.new("PlayerGui")
+        playerGui.Parent = player
+    end
+    
+    if playerGui:FindFirstChild("NicoNextbotsCircularMenu") then
+        playerGui.NicoNextbotsCircularMenu:Destroy()
+    end
+    
+    testGui = Instance.new("ScreenGui")
+    testGui.Name = "NicoNextbotsCircularMenu"
+    testGui.Parent = playerGui
+    testGui.ResetOnSpawn = false
+    testGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    
+    mainMenuFrame = Instance.new("Frame")
+    mainMenuFrame.Name = "MainMenuFrame"
+    mainMenuFrame.Size = UDim2.new(0, 200, 0, 200)
+    mainMenuFrame.Position = UDim2.new(1, -120, 1, -120) -- 右下角
+    mainMenuFrame.AnchorPoint = Vector2.new(1, 1)
+    mainMenuFrame.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    mainMenuFrame.BackgroundTransparency = 1
+    mainMenuFrame.BorderSizePixel = 0
+    mainMenuFrame.Visible = false
+    mainMenuFrame.Parent = testGui
+    
+    centerButton = Instance.new("TextButton")
+    centerButton.Name = "CenterButton"
+    centerButton.Size = UDim2.new(0, CENTER_BUTTON_SIZE, 0, CENTER_BUTTON_SIZE)
+    centerButton.Position = UDim2.new(0.5, -CENTER_BUTTON_SIZE/2, 0.5, -CENTER_BUTTON_SIZE/2)
+    centerButton.AnchorPoint = Vector2.new(0.5, 0.5)
+    centerButton.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    centerButton.BorderSizePixel = 0
+    centerButton.Parent = mainMenuFrame
+    
+    local centerLabel = Instance.new("TextLabel")
+    centerLabel.Name = "CenterLabel"
+    centerLabel.Size = UDim2.new(1, 0, 1, 0)
+    centerLabel.Position = UDim2.new(0, 0, 0, 0)
+    centerLabel.BackgroundTransparency = 1
+    centerLabel.Text = "⚙️" -- 齿轮图标表示设置
+    centerLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+    centerLabel.TextSize = 24
+    centerLabel.Font = Enum.Font.SourceSansBold
+    centerLabel.TextXAlignment = Enum.TextXAlignment.Center
+    centerLabel.TextYAlignment = Enum.TextYAlignment.Center
+    centerLabel.Parent = centerButton
+    
+    local buttonNames = {"飞行", "穿墙", "跳高", "速度", "N币", "地图"}
+    local buttonFunctions = {
+        function() toggleFlyMode() end,
+        function() toggleNoClipMode() end,
+        function() toggleHighJumpMode() end,
+        function() showSpeedControls() end,
+        function() debugNCoin() end,
+        function() showMapControls() end
+    }
+    
+    local startAngle = -math.pi/2 -- 从顶部开始（12点钟方向）
+    local angleStep = (2 * math.pi) / BUTTON_COUNT
+    
+    for i = 1, BUTTON_COUNT do
+        local angle = startAngle + (i-1) * angleStep
+        
+        local buttonFrame = Instance.new("Frame")
+        buttonFrame.Name = "MenuButton_" .. i
+        buttonFrame.Size = UDim2.new(0, MENU_BUTTON_SIZE, 0, MENU_BUTTON_SIZE)
+        buttonFrame.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        buttonFrame.BorderSizePixel = 0
+        buttonFrame.Parent = mainMenuFrame
+        
+        local x = math.cos(angle) * MENU_RADIUS
+        local y = math.sin(angle) * MENU_RADIUS
+        buttonFrame.Position = UDim2.new(0.5, x - MENU_BUTTON_SIZE/2, 0.5, y - MENU_BUTTON_SIZE/2)
+      
+        local buttonLabel = Instance.new("TextLabel")
+        buttonLabel.Name = "ButtonLabel_" .. i
+        buttonLabel.Size = UDim2.new(1, 0, 1, 0)
+        buttonLabel.Position = UDim2.new(0, 0, 0, 0)
+        buttonLabel.BackgroundTransparency = 1
+        buttonLabel.Text = buttonNames[i]
+        buttonLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+        buttonLabel.TextSize = 10
+        buttonLabel.Font = Enum.Font.SourceSans
+        buttonLabel.TextXAlignment = Enum.TextXAlignment.Center
+        buttonLabel.TextYAlignment = Enum.TextYAlignment.Center
+        buttonLabel.Parent = buttonFrame
+        
+        menuButtons[i] = buttonFrame
+        buttonLabels[i] = buttonLabel
+        
+        buttonFrame.MouseButton1Click:Connect(buttonFunctions[i])
+        
+        buttonFrame.Visible = false
+    end
+    
+    createSpeedControlSection()
+    
+    createNCoinControlSection()
+    
+    createMapControlSection()
+   
